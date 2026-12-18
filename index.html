@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Tiburón ballena</title>
+  <style>
+    body { margin: 0; background: #000; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <script>
+    const lienzo = document.createElement('canvas');
+    document.body.appendChild(lienzo);
+    const ctx = lienzo.getContext('2d');
+
+    lienzo.width = window.innerWidth;
+    lienzo.height = window.innerHeight;
+
+    // Creamos 400 partículas de plancton en posiciones al azar
+    const plancton = [];
+    for (let i = 0; i < 1100; i++) {
+      plancton.push({
+        x: Math.pow(Math.random(), 2.2) * lienzo.width,   // más abundante a la izquierda
+        y: Math.random() * lienzo.height,
+        tamano: Math.random() * 0.6 + 0.3,
+        brillo: Math.random() * 0.6 + 0.4,
+        velocidad: Math.random() * 0.6 + 0.2,
+        fase: Math.random() * Math.PI * 2
+      });
+    }
+
+    let tiempo = 0;
+    let zoom = 0.5;      // empieza lejos: el tiburón ocupa un cuarto de la pantalla
+    let segundos = 0;   // tiempo transcurido
+    let curvaGiro = 0;
+    const CURVA = 0.16;  // cuánto se curva 
+    let progreso = 0;    // 0 al empezar, 1 al terminar el acercamiento
+
+    function actualizar(k) {   // k = fotogramas "de 60 Hz" que han pasado
+      tiempo += 0.02 * k;
+      segundos += k / 60;
+      if ( segundos > 19.5) {
+        segundos = 0;
+        zoom= 0.5;
+        progreso = 0;
+        for (const m of manchas) m.u = Math.random();
+        for (const m of manchasCola) m.u = Math.random();
+        for (const m of manchasAleta) { m.u1 = Math.random(); m['u-1'] = Math.random(); }
+      }
+      if (zoom < 1.93) zoom *= Math.pow(1.00126, k);   // x3,8 en 17,7 s
+      progreso = Math.min((zoom - 0.5) / 1.43, 1);
+      for (const p of plancton) {
+        p.x -= p.velocidad * k;                          // se desplaza hacia la izquierda
+        p.y += Math.sin(tiempo + p.fase) * 0.2 * k;      // sube y baja suavemente
+
+        if (p.x < -5) p.x = lienzo.width + 5;        // sale por la izquierda, entra por la derecha
+        if (p.y < -5) p.y = lienzo.height + 5;
+        if (p.y > lienzo.height + 5) p.y = -5;
+      }
+    }
+
+    // ---- PASO 3: el cuerpo del tiburón ----
+    // Perfil: [posición de 0 (cabeza) a 1 (cola), semiancho respecto al largo]
+    const perfil = [[0, 0.055], [0.003, 0.064], [0.008, 0.072], [0.02, 0.081], [0.04, 0.091], [0.07, 0.101], [0.11, 0.109], [0.16, 0.112], [0.2, 0.112],
+                    [0.4, 0.085], [0.6, 0.055], [0.8, 0.03], [1, 0.012]];
+
+    // Devuelve el semiancho del cuerpo en la posición s
+    function anchoEn(s) {
+      for (let i = 1; i < perfil.length; i++) {
+        if (s <= perfil[i][0]) {
+          // t = cuánto hemos avanzado entre el punto anterior y el siguiente (0 a 1)
+          const t = (s - perfil[i - 1][0]) / (perfil[i][0] - perfil[i - 1][0]);
+          // cuatro anchuras vecinas, para que la curva salga suave
+          const a = perfil[Math.max(i - 2, 0)][1];
+          const b = perfil[i - 1][1];
+          const c = perfil[i][1];
+          const d = perfil[Math.min(i + 1, perfil.length - 1)][1];
+          return 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t
+                        + (-a + 3 * b - 3 * c + d) * t * t * t);
+        }
+      }
+      return perfil[perfil.length - 1][1];
+    }
+
+    // Las filas de la cabeza se curvan: en el centro van más adelante y en los lados más atrás
+function curvaCabeza(s, v) {
+  return 0.008 * Math.max(0, 1 - s / 0.22) * v * v;
+}
+
+function dibujarTiburon() {
+      const largo = lienzo.width * 0.6;
+      const cabezaX = lienzo.width * 0.8;
+      const centroY = lienzo.height / 2;
+      const pasos = 60;
+
+      const sFin = 0.97;   // hasta aquí llega el cuerpo; desde aquí sigue la cola
+
+      // Punto del borde del cuerpo: lado -1 = arriba, lado 1 = abajo
+      const borde = (s, lado) =>
+        [cabezaX - s * largo, centroY + desvio(s) + lado * anchoEn(s) * largo];
+
+      // Punto de la aleta (si w es null, está en el borde del cuerpo)
+      const puntoAleta = ([s, w], lado) =>
+        [cabezaX - s * largo, centroY + desvio(s) + lado * (w === null ? anchoEn(s) : w) * largo];
+
+      // Recorre el borde del cuerpo entre dos posiciones (puede ir hacia la cola o hacia la cabeza)
+      const tramo = (desde, hasta, lado) => {
+        const n = Math.max(2, Math.round(pasos * Math.abs(hasta - desde) * 3));
+        for (let i = 0; i <= n; i++) {
+          const t = i / n;
+          // más puntos cerca de la nariz (s = 0) para que la curva salga redonda
+          const u = desde === 0 ? t * t : (hasta === 0 ? 1 - (1 - t) * (1 - t) : t);
+          const [x, y] = borde(desde + (hasta - desde) * u, lado);
+          ctx.lineTo(x, y);
+        }
+      };
+
+      // Recorre la aleta con una curva suave que entra y sale del cuerpo sin esquinas
+      const trazoAleta = (lado, invertir) => {
+        const margen = 0.07;   // puntos auxiliares en el cuerpo, solo para suavizar la unión
+        let L = [[sA - margen, null], ...aleta, [sB + margen, null]].map(p => puntoAleta(p, lado));
+        if (invertir) L = L.reverse();
+        ctx.lineTo(L[1][0], L[1][1]);
+        for (let i = 1; i < L.length - 2; i++) {
+          const p0 = L[i - 1], p1 = L[i], p2 = L[i + 1], p3 = L[i + 2];
+          ctx.bezierCurveTo(
+            p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+            p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+            p2[0], p2[1]);
+        }
+      };
+
+      ctx.beginPath();
+      const [x0, y0] = borde(0, -1);
+      ctx.moveTo(x0, y0);
+
+      // Arriba: cabeza -> aleta -> resto del cuerpo
+      tramo(0, sA, -1);
+      trazoAleta(-1, false);
+      tramo(sB, sFin, -1);
+
+      // La cola: una curva suave por las dos puntas, desde el borde de arriba hasta el de abajo
+      const puntoCola = ([atras, afuera]) =>
+        [cabezaX - largo - atras * largo, centroY + desvio(1 + atras) + afuera * largo];
+      const C = [borde(sFin - 0.04, -1), borde(sFin, -1),
+                 ...cola.slice(1, -1).map(puntoCola),
+                 borde(sFin, 1), borde(sFin - 0.04, 1)];
+      for (let i = 1; i < C.length - 2; i++) {
+        const p0 = C[i - 1], p1 = C[i], p2 = C[i + 1], p3 = C[i + 2];
+        ctx.bezierCurveTo(
+          p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+          p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+          p2[0], p2[1]);
+      }
+
+      // Abajo: cola -> aleta -> cabeza
+      tramo(sFin, sB, 1);
+      trazoAleta(1, true);
+      tramo(sA, 0, 1);
+      ctx.closePath();
+
+      // Piel gris más clara hacia la cabeza y casi negra en la cola
+      const piel = ctx.createLinearGradient(cabezaX, 0, cabezaX - largo, 0);
+      piel.addColorStop(0, '#1f1f1f');
+      piel.addColorStop(0.4, '#0d0d0d');
+      piel.addColorStop(1, '#030303');
+      ctx.fillStyle = piel;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(200, 200, 200, 0.07)';  // borde apenas marcado
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Resplandor muy suave en el borde (el camino del cuerpo sigue activo)
+      ctx.strokeStyle = 'rgba(170, 170, 170, 0.03)';
+      ctx.lineWidth = 14;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(170, 170, 170, 0.04)';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+
+      // Líneas claras a lo largo del cuerpo
+      ctx.strokeStyle = 'rgba(200, 200, 200, 0.06)';
+      ctx.lineWidth = 1.5;
+      for (const v of [-0.45, 0.45]) {
+        ctx.beginPath();
+        for (let i = 0; i <= pasos; i++) {
+          const s = 0.05 + 0.8 * i / pasos;
+          const x = cabezaX - s * largo;
+          const y = centroY + desvio(s) + v * anchoEn(s) * largo;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Rayas finas que cruzan el cuerpo, justo por donde van las filas de puntos
+      ctx.lineWidth = 1;
+      for (const s of rayas) {
+        ctx.strokeStyle = 'rgba(200, 200, 200, ' + (0.10 * (1 - s) * Math.min(1, Math.max(0, (s - 0.06) / 0.2))).toFixed(3) + ')';   // se apagan hacia la cola
+        ctx.beginPath();
+        for (let j = 0; j <= 12; j++) {
+          const v = -0.95 + 1.9 * j / 12;
+          const x = cabezaX - (s + curvaCabeza(s, v) + 0.004 * (1 - v * v)) * largo;     // curvas en la cabeza
+          const y = centroY + desvio(s) + v * anchoEn(s) * largo;
+          if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Manchas
+      for (const m of manchas) {
+        const x = cabezaX - (m.s + curvaCabeza(m.s, m.v)) * largo;
+        const y = centroY + desvio(m.s) + m.v * anchoEn(m.s) * largo;
+        const borde = 1 - 0.55 * m.v * m.v;          // más pequeñas y tenues hacia los costados
+        // Si el punto (con su tamaño) se sale del cuerpo, no se dibuja
+        const mitad = m.r * 1.6 * borde;
+        if (Math.abs(m.v) + mitad / anchoEn(m.s) > 0.995 || m.s < mitad * m.e + 0.0005) continue;
+        const alto = m.r * largo * 3.2 * borde * (1 - 0.3 * progreso);        // tamaño del dibujo, con su brillo
+        ctx.globalAlpha = m.a * borde * (0.35 + 0.65 * progreso) * (1 - 0.55 * m.s);
+        ctx.drawImage(spriteMancha, x - alto * m.e / 2, y - alto / 2, alto * m.e, alto);
+      }
+
+      // Manchas de las aletas
+      for (const lado of [-1, 1]) {
+        for (const m of manchasAleta) {
+          const x = cabezaX - m.s * largo;
+          const y = centroY + desvio(m.s) + lado * m.w * largo;
+          const borde = 0.5;
+          const alto = m.r * largo * 3.2 * (1 - 0.3 * progreso);
+          ctx.globalAlpha = m.a * (0.6 + 0.4 * progreso);
+          ctx.drawImage(spriteMancha, x - alto / 2, y - alto / 2, alto, alto);
+        }
+      }
+      // Manchas de la cola
+      for (const m of manchasCola) {
+        const x = cabezaX - largo - m.a * largo;
+        const y = centroY + desvio(1 + m.a) + m.f * largo;
+        const alto = m.r * largo * 3.2 * (1 - 0.3 * progreso);
+        ctx.globalAlpha = m.o * (0.6 + 0.4 * progreso);
+        ctx.drawImage(spriteMancha, x - alto / 2, y - alto / 2, alto, alto);
+      }
+      // Aleta dorsal: una cresta que sale del lomo, dibujada encima de las manchas
+      ctx.globalAlpha = 1;
+      const dorsal = [[0.30, 0.0], [0.36, -0.004], [0.44, -0.008], [0.52, -0.011], [0.60, -0.013],
+                      [0.67, -0.012], [0.62, 0.0], [0.54, 0.005], [0.45, 0.005], [0.36, 0.003]];
+      const dorsal2 = [[0.70, 0.0], [0.74, -0.004], [0.78, -0.007], [0.82, -0.008],
+                       [0.79, 0.0], [0.75, 0.003]];
+      // La línea central del lomo, de la que salen las aletas
+      ctx.beginPath();
+      for (let s = 0.12; s <= 0.82; s += 0.02) {
+        const x = cabezaX - s * largo, y = centroY + desvio(s);
+        if (s === 0.12) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(200, 200, 200, 0.13)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      for (const dor of [dorsal, dorsal2]) {
+        const D = dor.map(([s, w]) => [cabezaX - s * largo, centroY + desvio(s) + w * largo]);
+        ctx.beginPath();
+        for (let i = 0; i < D.length; i++) {
+          const p0 = D[(i + D.length - 1) % D.length], p1 = D[i], p2 = D[(i + 1) % D.length], p3 = D[(i + 2) % D.length];
+          if (i === 0) ctx.moveTo(p1[0], p1[1]);
+          ctx.bezierCurveTo(
+            p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+            p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6,
+            p2[0], p2[1]);
+        }
+        ctx.closePath();
+        const yc = D.reduce((a, p) => a + p[1], 0) / D.length;
+        const luz = ctx.createLinearGradient(0, yc - 0.014 * largo, 0, yc + 0.010 * largo);
+        luz.addColorStop(0, 'rgba(150, 150, 150, 0.40)');   // lado iluminado
+        luz.addColorStop(0.5, 'rgba(40, 40, 40, 0.65)');
+        luz.addColorStop(1, 'rgba(8, 8, 8, 0.75)');          // lado en sombra
+        ctx.fillStyle = luz;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(210, 210, 210, 0.10)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- Manchas naturales ----
+    // Dibujo de una mancha: círculo blanco con borde suave. Se crea una sola vez.
+    const spriteMancha = document.createElement('canvas');
+    spriteMancha.width = 64;
+    spriteMancha.height = 64;
+    const gm = spriteMancha.getContext('2d');
+    const halo = gm.createRadialGradient(32, 32, 0, 32, 32, 32);
+    halo.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    halo.addColorStop(0.5, 'rgba(255, 255, 255, 1)');
+    halo.addColorStop(0.58, 'rgba(240, 240, 240, 0.4)');
+    halo.addColorStop(0.72, 'rgba(235, 235, 235, 0.05)');
+    halo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    gm.fillStyle = halo;
+    gm.fillRect(0, 0, 64, 64);
+
+    // Cada mancha: s (a lo largo), v (a lo ancho), r (radio), a (brillo) y e (cuánto se alarga)
+    const manchas = [];
+    const rayas = [];      // posición de las filas donde irán las rayas
+    let pos = 0.005;
+    let fila = 0;
+    while (pos < 0.97) {
+      const separacion = 0.009 + 0.016 * Math.max(0, pos - 0.3);   // puntos juntos, algo más separados hacia la cola
+      const cuantas = Math.max(1, Math.floor(2 * anchoEn(pos) / separacion));
+      const paso = 2 / cuantas;
+      for (let j = 0; j < cuantas; j++) {
+        let v = -1 + paso * (j + 0.5) + (fila % 2 ? 0.25 : -0.25) * paso;
+        v += (Math.random() - 0.5) * 0.5 * paso;     // un poco de desorden
+        v += 0.06 * Math.sin(pos * 45);              // las filas ondulan
+        if (Math.abs(v) > 0.995) continue;
+        if (Math.random() < 0.06) continue;          // algún hueco
+        if (pos < 0.05) continue;                    // el frente se rellena aparte (más abajo)
+        manchas.push({
+          s: pos + (Math.random() - 0.5) * 0.35 * separacion,
+          v: v,
+          r: separacion * (0.30 + Math.random() * 0.05),
+          a: 0.55 + Math.random() * 0.45,
+          e: 1 + Math.random() * 0.3
+        });
+      }
+      // Una fila extra de puntos pequeños pegada al borde, a cada lado
+      for (const lado of (pos < 0.1 ? [] : [-1, 1])) {
+        if (Math.random() < 0.15) continue;
+        manchas.push({
+          s: pos + (Math.random() - 0.5) * 0.5 * separacion,
+          v: lado * (0.88 + Math.random() * 0.07),
+          r: separacion * (0.15 + Math.random() * 0.1),
+          a: 0.5 + Math.random() * 0.4,
+          e: 1 + Math.random() * 0.2
+        });
+      }
+      if (fila % 3 === 0) rayas.push(pos);
+      pos += separacion;
+      fila++;
+    }
+
+    // El frente de la cabeza: filas de puntos pequeños desde el mismo borde de la boca
+    {
+      let sc = 0.003, fc = 0;
+      while (sc < 0.05) {
+        const sep = 0.009;
+        const cuantas = Math.max(1, Math.floor(2 * anchoEn(sc) / sep));
+        const paso = 2 / cuantas;
+        for (let j = 0; j < cuantas; j++) {
+          const v = -1 + paso * (j + 0.5) + (fc % 2 ? 0.25 : -0.25) * paso + (Math.random() - 0.5) * 0.4 * paso;
+          if (Math.abs(v) > 0.985 || Math.random() < 0.04) continue;
+          manchas.push({
+            s: sc + (Math.random() - 0.5) * 0.3 * sep,
+            v: v,
+            r: sep * (0.30 + Math.random() * 0.05),
+            a: 0.55 + Math.random() * 0.45,
+            e: 1 + Math.random() * 0.3
+          });
+        }
+        sc += sep;
+        fc++;
+      }
+    }
+
+    // Anillos de puntos alrededor de la nariz: siguen la curva redonda de la cabeza
+    for (const r0 of [0.97, 0.88, 0.78, 0.68]) {
+      let sr = 0.05;
+      while (sr < 0.12) {
+        const sep = 0.009;
+        for (const lado of [-1, 1]) {
+          if (Math.random() < 0.1) continue;
+          manchas.push({
+            s: sr + (Math.random() - 0.5) * 0.0004,
+            v: lado * r0,
+            r: sep * (0.30 + Math.random() * 0.05),
+            a: 0.55 + Math.random() * 0.45,
+            e: 1 + Math.random() * 0.2
+          });
+        }
+        const d = 0.0002;
+        const dw = (anchoEn(sr + d) - anchoEn(sr)) / d * r0;   // cuánto se abre la cabeza
+        sr += sep / Math.sqrt(1 + dw * dw);                    // paso medido sobre la curva
+      }
+    }
+
+    // ---- Aleta unida al cuerpo ----
+    // Puntos de la aleta pectoral: [s, w] = [posición a lo largo, distancia al eje del cuerpo].
+    // null significa "justo en el borde del cuerpo", para que enlace sin saltos.
+    const aleta = [[0.20, null], [0.245, 0.15], [0.30, 0.195], [0.355, 0.215], [0.385, 0.205],
+                   [0.35, 0.17], [0.328, 0.135], [0.32, 0.105], [0.325, null]];
+    const sA = aleta[0][0];                    // donde empieza a salir del cuerpo
+    const sB = aleta[aleta.length - 1][0];     // donde termina de unirse
+
+    // Manchas de la aleta: puntos al azar dentro de su forma
+    const poligonoAleta = aleta.map(([s, w]) => [s, w === null ? anchoEn(s) : w]);
+    function dentroDeAleta(s, w) {
+      let dentro = false;
+      for (let i = 0, k = poligonoAleta.length - 1; i < poligonoAleta.length; k = i++) {
+        const [si, wi] = poligonoAleta[i];
+        const [sk, wk] = poligonoAleta[k];
+        if ((wi > w) !== (wk > w) && s < (sk - si) * (w - wi) / (wk - wi) + si) dentro = !dentro;
+      }
+      return dentro;
+    }
+    const manchasAleta = [];
+    {
+      // Las mismas filas que en el cuerpo, pero continuando hacia fuera por la aleta
+      let pos = 0.01;
+      let fila = 0;
+      while (pos < 0.42) {
+        const separacion = 0.009 + 0.016 * Math.max(0, pos - 0.3);   // puntos juntos, algo más separados hacia la cola
+        if (pos > sA - 0.02) {
+          let w = anchoEn(pos) + separacion * (fila % 2 ? 0.8 : 0.35);   // justo donde acaban las del cuerpo
+          while (w < 0.3) {
+            const x = w + (Math.random() - 0.5) * 0.5 * separacion;
+            const y = pos + (Math.random() - 0.5) * 0.15 * separacion;
+            const r = separacion * (0.25 + Math.random() * 0.05);
+            const d = r * 1.2 + 0.002;     // hasta dónde llega el punto, con margen
+            const dentro = dentroDeAleta(y, x + d) && dentroDeAleta(y + d, x) && dentroDeAleta(y - d, x);
+            if (Math.random() > 0.2 && dentro && y < 0.352) {   // la punta fina se deja sin puntos
+              manchasAleta.push({
+                s: y,
+                w: x,
+                r: r,
+                a: 0.55 + Math.random() * 0.45
+              });
+            }
+            w += separacion * 1.0;
+          }
+        }
+        pos += separacion;
+        fila++;
+      }
+    }
+
+    // ---- PASO 5: aletas y cola ----
+    // Cada forma es una lista de puntos [atrás, lado], medidos en fracciones del largo
+    const pectoral = [[-0.02, -0.01], [0.04, 0.06], [0.15, 0.14], [0.10, 0.07], [0.075, 0]];
+    const cola = [[-0.03, -0.0125], [0.0, -0.014], [0.05, -0.05], [0.11, -0.097], [0.15, -0.128],
+                  [0.17, -0.14], [0.145, -0.098], [0.108, -0.05], [0.083, -0.015], [0.078, 0.008],
+                  [0.085, 0.04], [0.10, 0.085], [0.11, 0.118], [0.075, 0.075], [0.04, 0.04],
+                  [0.015, 0.02], [-0.03, 0.0125]];
+
+    // Puntos de la cola (mismas filas que el cuerpo, continuando hacia atrás)
+    const manchasCola = [];
+    {
+      const dentroDeCola = (a, f) => {
+        let dentro = false;
+        for (let i = 0, k = cola.length - 1; i < cola.length; k = i++) {
+          const [ai, fi] = cola[i], [ak, fk] = cola[k];
+          if ((fi > f) !== (fk > f) && a < (ak - ai) * (f - fi) / (fk - fi) + ai) dentro = !dentro;
+        }
+        return dentro;
+      };
+      const sep = 0.0125;
+      let fila = 0;
+      for (let a = -0.02; a < 0.19; a += sep, fila++) {
+        for (let f = -0.15 + (fila % 2 ? 0.5 : 0) * sep; f < 0.14; f += sep) {
+          const r = sep * (0.2 + Math.random() * 0.12) * 0.8;
+          const d = r * 1.2 + 0.003;
+          const x = a + (Math.random() - 0.5) * 0.3 * sep, y = f + (Math.random() - 0.5) * 0.3 * sep;
+          if (Math.random() < 0.08) continue;
+          if (dentroDeCola(x + d, y) && dentroDeCola(x - d, y) && dentroDeCola(x, y + d) && dentroDeCola(x, y - d))
+            manchasCola.push({ a: x, f: y, r: r, o: 0.5 + Math.random() * 0.4 });
+        }
+      }
+    }
+
+    function dibujarForma(puntos, baseX, baseY, largo, lado) {
+      ctx.beginPath();
+      puntos.forEach(([atras, afuera], i) => {
+        const x = baseX - atras * largo;
+        const y = baseY + lado * afuera * largo;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = '#0e0f12';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(190, 198, 210, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    function dibujarAletas() {
+      const largo = lienzo.width * 0.6;
+      const cabezaX = lienzo.width * 0.8;
+      const centroY = lienzo.height / 2;
+
+      // Dos aletas pectorales, una a cada lado, a un 17 % del cuerpo
+      for (const lado of [-1, 1]) {
+        const baseX = cabezaX - 0.17 * largo;
+        const baseY = centroY + desvio(0.17) + lado * anchoEn(0.17) * largo;
+        dibujarForma(pectoral, baseX, baseY, largo, lado);
+      }
+
+    }
+
+    // ---- PASO 6: la ondulación ----
+    // Cuánto se desplaza hacia arriba o abajo el punto s del cuerpo (0 cabeza, 1 cola).
+    // Es una onda que viaja con el tiempo, y crece hacia la cola.
+    function desvio(s) {
+      const largo = lienzo.width * 0.6;
+      return Math.sin(7 * s - tiempo * 1.5) * 0.05 * Math.pow(s, 1.6) * largo + curvaGiro * s * s * largo;
+    }
+
+    function dibujar() {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+
+      for (const p of plancton) {
+        // el plancton se apaga hacia la derecha de la pantalla
+        const desvanece = Math.max(0.3, Math.min(1, (0.75 - p.x / lienzo.width) * 4));
+        ctx.fillStyle = 'rgba(255, 255, 255, ' + p.brillo * desvanece * (1 - 0.85 * progreso) + ')';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.tamano, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // PASO 7: todo lo del tiburón se dibuja ampliado desde un punto cerca de la cabeza
+      // el foco empieza en el centro del tiburón y se va hacia la cabeza al acercarse
+      // Un solo giro continuo
+      const u = Math.min(segundos / 9, 1);
+      const suave = u * u * u * (u * (u * 6 - 15) + 10);        // curva suave
+      const grados = 36 * (1 - suave);
+      const angulo = -grados * Math.PI / 180; 
+      curvaGiro = CURVA * 4 * suave * (1 - suave);             // se curva al girar  
+      const focoX = lienzo.width * 0.78;                       // giro al rededor de la cabeza 
+      const focoY = lienzo.height / 2;
+      ctx.save();
+      ctx.translate(lienzo.width * (0.59 + 0.35 * progreso), lienzo.height * (0.28 + 0.22 * progreso));
+      ctx.rotate(angulo);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-focoX, -focoY);
+      dibujarTiburon();
+      ctx.restore();
+      // Fundido a negro 
+      let negro = 0;
+      if (segundos > 17.7) negro = Math.min(1, (segundos - 17.7) / 2.5);
+      if (segundos < 1) negro = 1 - segundos;
+      if (negro > 0) {
+        ctx.fillStyle = 'rgba(0, 0, 0, ' + negro + ')';
+        ctx.fillRect(0, 0, lienzo.width, lienzo.height);
+      }
+    }
+
+    let ultimo = performance.now();
+    function bucle(ahora) {
+      ahora = ahora || performance.now();
+      const k = Math.min((ahora - ultimo) / 16.667, 4);   // tiempo real, igual en 60 o 144 Hz
+      ultimo = ahora;
+      actualizar(k);
+      dibujar();
+      requestAnimationFrame(bucle);
+    }
+
+    bucle();
+  </script>
+</body>
+</html>
